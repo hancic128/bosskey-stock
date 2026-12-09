@@ -1,11 +1,13 @@
 """配置读写 ~/.bosskey.toml"""
 
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import tomlkit
 
-from . import i18n
+from . import i18n, transfer
 
 CONFIG_PATH = os.path.expanduser("~/.bosskey.toml")
 
@@ -67,8 +69,30 @@ def load():
 
 
 def save(cfg):
-    with open(CONFIG_PATH, "w") as f:
-        tomlkit.dump(cfg, f)
+    """原子写入：先写同目录临时文件，再 os.replace 覆盖。
+
+    直接 `open(w)` 截断重写时，进程在写一半被杀掉会留下半截 TOML，
+    配置就此损坏且不可恢复。os.replace 在同一文件系统内是原子的，
+    失败时旧文件仍然完好。
+    """
+    path = Path(CONFIG_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".bosskey-", suffix=".toml")
+    try:
+        with os.fdopen(fd, "w") as f:
+            tomlkit.dump(cfg, f)
+        # mkstemp 固定 0600，而原写法是按 umask 建文件（通常 0644）。
+        # 覆盖已有配置时沿用原权限，别让文件权限被悄悄改掉。
+        if path.exists():
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+        os.replace(tmp, CONFIG_PATH)
+    except BaseException:
+        # 换名失败时清掉临时文件，别在配置目录里留垃圾
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def add_codes(*codes):
@@ -252,3 +276,107 @@ def list_positions():
     cfg = load()
     pos = cfg.get("holdings") or {}
     return {code: dict(v) for code, v in pos.items()}
+
+
+# ── 导入 / 导出 ─────────────────────────────────────────
+
+
+BACKUP_PATH = CONFIG_PATH + ".bak"
+
+
+def export_data():
+    """导出当前数据（自选 + 分组 + 持仓）为交换 payload。
+
+    不含 display 段 —— 语言 / 单色 / 刷新间隔是本机界面偏好，不是数据。
+    """
+    cfg = load()
+    watchlist = cfg.get("watchlist") or {}
+    groups = watchlist.get("groups") or {}
+    holdings = cfg.get("holdings") or {}
+    return transfer.build_payload(
+        list(watchlist.get("codes") or []),
+        {name: list(codes) for name, codes in groups.items()},
+        {code: dict(v) for code, v in holdings.items()},
+    )
+
+
+def backup_config():
+    """把当前配置复制到 ~/.bosskey.toml.bak；返回备份路径。
+
+    只在 --replace 覆盖前调用：成本价是用户手敲的财务数据，
+    写错了没有任何别的地方能找回来。
+    """
+    if os.path.exists(CONFIG_PATH):
+        shutil.copy2(CONFIG_PATH, BACKUP_PATH)
+    return BACKUP_PATH
+
+
+def import_data(payload, replace=False):
+    """把 payload 写进配置；返回 (新增代码数, 新增持仓数)。
+
+    replace=False（默认，合并）：
+      - 自选列表取并集，已有顺序在前、文件里的新代码追加在后
+      - 分组按名字合并，组内代码取并集
+      - 持仓按代码覆盖（文件优先）：持仓是「一个有名字的事实」，
+        两条记录相加等于把持仓翻倍，所以只能后者覆盖前者
+    replace=True（整体替换）：
+      自选 / 分组 / 持仓完全按文件来，文件里没有的分组与持仓被丢弃。
+
+    无论哪种模式，只出现在文件分组或持仓里的代码都会补进自选列表
+    —— 与 add_position 把持仓代码自动加进自选的行为一致。
+    """
+    cfg = load()
+    watchlist = cfg.setdefault("watchlist", {})
+    groups = watchlist.setdefault("groups", {})
+    holdings = cfg.setdefault("holdings", {})
+
+    before_codes = set(watchlist.get("codes") or [])
+    before_holdings = set(holdings)
+
+    file_codes = list(payload["watchlist"])
+    file_groups = {name: list(codes) for name, codes in payload["groups"].items()}
+    file_holdings = {code: dict(v) for code, v in payload["holdings"].items()}
+
+    if replace:
+        new_codes = file_codes
+        merged_groups = file_groups
+    else:
+        current = list(watchlist.get("codes") or [])
+        new_codes = _union(current, file_codes)
+        merged_groups = {}
+        for name in list(groups.keys()) + [n for n in file_groups if n not in groups]:
+            merged_groups[name] = _union(list(groups.get(name) or []), file_groups.get(name, []))
+
+    # 持仓：合并时文件优先；替换时完全按文件
+    if replace:
+        merged_holdings = file_holdings
+    else:
+        merged_holdings = {code: dict(v) for code, v in holdings.items()}
+        merged_holdings.update(file_holdings)
+
+    # 分组 / 持仓里出现、但不在自选里的代码补进自选
+    extra = []
+    for codes in merged_groups.values():
+        extra.extend(codes)
+    extra.extend(merged_holdings.keys())
+    new_codes = _union(new_codes, extra)
+
+    watchlist["codes"] = new_codes
+    watchlist["groups"] = merged_groups
+    cfg["holdings"] = merged_holdings
+    save(cfg)
+
+    added_codes = len(set(new_codes) - before_codes)
+    added_holdings = len(set(merged_holdings) - before_holdings)
+    return added_codes, added_holdings
+
+
+def _union(a, b):
+    """保序并集：a 在前，b 里没出现过的追加在后。"""
+    out = list(a)
+    seen = set(out)
+    for item in b:
+        if item not in seen:
+            out.append(item)
+            seen.add(item)
+    return out

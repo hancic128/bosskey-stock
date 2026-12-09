@@ -53,6 +53,8 @@ def test_add_help_documents_resolution(capsys):
         ["group", "rm-codes", "--help"],
         ["pos", "--help"],
         ["pos", "rm", "--help"],
+        ["export", "--help"],
+        ["import", "--help"],
     ],
 )
 def test_subcommand_help_all_chinese(argv, capsys):
@@ -60,6 +62,20 @@ def test_subcommand_help_all_chinese(argv, capsys):
     assert "用法：" in out
     assert "显示帮助并退出" in out
     assert "usage:" not in out and "positional arguments" not in out
+
+
+def test_export_import_help_documents_format(capsys):
+    """export / import 的用法说明：格式、两种导入语义、备份与校验承诺。"""
+    for argv in (["export", "--help"], ["import", "--help"]):
+        out = _help(argv, capsys)
+        assert "JSON" in out
+        assert "--replace" in out
+        assert "备份" in out
+        assert "校验" in out
+    imp = _help(["import", "--help"], capsys)
+    assert "标准输入" in imp
+    exp = _help(["export", "--help"], capsys)
+    assert "标准输出" in exp
 
 
 @pytest.mark.parametrize("lang_args", [["--lang", "en"], ["--lang", "zh"], ["--lang=zh"]])
