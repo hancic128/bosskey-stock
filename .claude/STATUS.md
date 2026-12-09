@@ -1,5 +1,33 @@
 # STATUS
 
+## [2026-12-09] v0.6.0 — 数据导入/导出
+
+### 现状
+- 新增 `bosskey export` / `bosskey import`：自选列表、分组、持仓可导出为带版本号的 JSON（`format` + `version`），换机器 / 备份 / 分享不用手抄。
+- 新模块 `bosskey_stock/transfer.py`（格式构造 / 解析 / 校验）；`config.py` 加 `export_data()` / `import_data()` / `backup_config()`；`__main__.py` 加两个子命令；i18n 加中英文案。
+- 导入默认**合并**（自选取并集、分组按名合并、持仓按代码覆盖），`--replace` **整体替换**（覆盖前自动备份 `~/.bosskey.toml.bak`）。
+- 导入**全有或全无**：先完整校验（JSON 结构 / format / version / 代码合法性 / 持仓数值为正），不过就报错退出，配置一个字不动。
+- `display` 段（语言 / 单色 / 刷新间隔）**不进也不出**交换格式 —— 本机界面偏好，搬数据时不该跟着搬。
+- 顺带把 `config.save()` 改为**原子写**（临时文件 + `os.replace`）：此前直接截断重写，进程写一半被杀会留下半截 TOML、配置就此损坏。
+- 229 个测试全绿（新增 34 个：test_transfer.py / test_cli_transfer.py / help 测试）；ruff check 通过；改动文件 ruff format 通过。
+- 版本 0.5.0 → 0.6.0（pyproject / CHANGELOG / README / design.md 已同步）。
+
+### 决策要点
+- 格式用 JSON + 版本号而非 TOML：交换格式要能跨工具演进，`format`+`version` 自描述比裸 TOML 稳；TOML 缺版本字段、嵌套表达弱。
+- 持仓合并用**覆盖**不用相加：一条持仓记录是「某代码持有多少股」这一个事实，两条相加等于把持仓翻倍。
+- `export` 无 `-o` 时 JSON 走 stdout、摘要走 **stderr**：否则 `bosskey export > backup.json` 会把摘要写进 JSON 文件里（实测踩到）。
+- `--replace` 覆盖前自动备份：成本价是手敲的财务数据，写错了没有别处能找回来。
+
+### 待办
+- [x] transfer.py 格式模块（构造 / 解析 / 校验）— P0
+- [x] config.py 加 export_data / import_data / backup_config — P0
+- [x] CLI `export` / `import` 子命令 + 中文帮助 — P0
+- [x] i18n 中英文案 — P0
+- [x] 测试（test_transfer / test_cli_transfer / help）— P0
+- [x] config.save() 改原子写 — P1
+- [x] 文档（README / design.md / CHANGELOG）+ 版本 0.6.0 — P0
+- [ ] 推送分支 → PR → 合并 main → tag v0.6.0 → Release 发布 PyPI — P0
+
 ## [2026-09-22] README 加 PyPI 下载量徽章
 
 - README 顶部徽章条在 `pypi/v` 后面追加三枚 shields 动态下载量徽章：`pypi/dd`（日）、`pypi/dw`（周）、`pypi/dm`（月），标签统一 `downloads/day` / `downloads/week` / `downloads/month`，颜色 `blue`。

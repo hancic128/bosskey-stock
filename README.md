@@ -58,6 +58,7 @@
 | 📝 **监控列表管理** | CLI 子命令 `add` / `rm` / `list`；同名代码 add 时按段位规则落位并提示另一条怎么写（**不追问**），rm 时列候选让你选；无行情代码直接提示；`list -i` 交互式调整顺序/删除（保留插入顺序） |
 | 🗂 **分组** | `group add/rm/rename/list/add-codes/rm-codes` 管理分组；`add --group` 归组；TUI `g` 键循环切换，组内独立排序 |
 | 💼 **持仓与收益** | `pos add` 交互式多选录入持仓，TUI 切换显示持仓、成本、持仓收益（率）、今日收益，底部同步汇总总市值/总收益 |
+| 📤 **数据导入导出** | `export` / `import` 互换自选、分组、持仓（JSON 格式）；默认合并导入，`--replace` 整体替换（自动备份） |
 | 🌐 **中英界面** | 默认英文伪装，`l` 键 / `--lang {en,zh}` / 配置 `display.lang` 随时切中文；**`--help` 恒为中文**，不随语言切换 |
 | 🕶️ **英文伪装** | 界面与 CLI 输出默认全英文，英文非母语一眼难读，继续强化「在工作」的伪装；帮助文本是例外（伪装无收益，看得懂更要紧） |
 | 🌐 **离线检测** | 网络断开时黄色 `[Offline]` 提示，续网自动恢复 |
@@ -178,6 +179,21 @@ bosskey pos rm 000001
 # 查看全部持仓
 bosskey pos list
 
+# 导出数据为 JSON（stdout，可管道）
+bosskey export > backup.json
+
+# 导出到文件
+bosskey export -o backup.json
+
+# 导入（默认合并：自选取并集、持仓按文件覆盖）
+bosskey import backup.json
+
+# 整体替换（覆盖前自动备份到 ~/.bosskey.toml.bak）
+bosskey import backup.json --replace
+
+# 从标准输入导入
+cat backup.json | bosskey import -
+
 # 指定语言运行（可选：默认取配置 display.lang，未设置时英文）
 bosskey --lang zh run
 bosskey --lang zh list
@@ -215,6 +231,57 @@ codes = ["000001", "600519", "300750"]
 
 > 持仓可用 `bosskey pos add/rm/list` 管理；`pos add` 交互式多选监控列表中的股票并逐个录入股数与成本价。
 
+## 数据导入 / 导出
+
+换机器、备份、分享配置时用 `export` / `import`：
+
+```bash
+bosskey export > backup.json      # 导出到标准输出
+bosskey export -o backup.json     # 导出到文件
+bosskey import backup.json        # 导入（默认合并）
+bosskey import backup.json --replace   # 整体替换（覆盖前自动备份）
+cat backup.json | bosskey import -      # 从标准输入导入
+```
+
+导出内容是**自选列表 + 分组 + 持仓**三样数据，格式为带版本号的 JSON：
+
+```json
+{
+  "format": "bosskey-stock",
+  "version": 1,
+  "exported_at": "2026-12-09T21:39:31+08:00",
+  "watchlist": ["000001", "600519", "sh:000001", "fu:110022"],
+  "groups": { "持仓": ["600519"] },
+  "holdings": {
+    "600519": { "shares": 100, "cost": 1500.5 },
+    "fu:110022": { "shares": 352.41, "cost": 2.8377 }
+  }
+}
+```
+
+**导入语义**
+
+| | 默认（合并） | `--replace`（整体替换） |
+|---|---|---|
+| 自选列表 | 取并集，已有顺序在前，文件里的新代码追加在后 | 完全按文件，文件没有的代码被移除 |
+| 分组 | 按名字合并，组内代码取并集 | 完全按文件，文件没有的分组被移除 |
+| 持仓 | 按代码覆盖（**文件优先**） | 完全按文件 |
+
+> 持仓为什么是覆盖而不是相加：一条持仓记录是「某个代码持有多少股」这一个事实，
+> 两条记录相加等于把持仓翻倍，所以只能后者覆盖前者。
+
+只出现在文件分组或持仓里的代码会自动补进自选列表（与 `pos add` 的行为一致）。
+
+**两点保障**
+
+- **全有或全无**：文件先完整校验（JSON 结构、格式标识、版本、代码合法性、持仓数值），
+  任一项不通过就报错退出，配置一个字都不动。
+- **替换前自动备份**：`--replace` 覆盖前先把当前 `~/.bosskey.toml` 复制到
+  `~/.bosskey.toml.bak` —— 成本价是手敲的财务数据，写错了没有别处能找回来。
+
+> `display` 段（语言 / 单色 / 刷新间隔）是本机界面偏好，**不进也不出**交换格式：
+> 搬数据时不该把界面偏好一起搬走。
+
 ## 数据来源
 
 本项目使用 **[Sina Finance 实时行情 API](https://hq.sinajs.cn/)**，这是一个免费、无需 API Key 的公开接口。
@@ -244,11 +311,14 @@ bosskey-stock/
 │   ├── data.py            # Sina 数据层，GBK 编码解析
 │   ├── boss.py            # 老板模式（Docker build 伪日志）
 │   ├── config.py          # 配置读写
+│   ├── transfer.py        # 导入/导出：JSON 交换格式的构造、解析与校验
 │   └── i18n.py            # 中英文案表与语言解析
 ├── tests/
 │   ├── test_data.py       # 数据解析测试
 │   ├── test_config.py     # 配置管理测试
-│   └── test_boss.py       # 老板模式测试
+│   ├── test_boss.py       # 老板模式测试
+│   ├── test_transfer.py   # 导入/导出测试
+│   └── test_cli_transfer.py  # 导入/导出 CLI 测试
 ├── docs/
 │   └── design.md          # 架构设计文档
 ├── pyproject.toml          # 打包与项目配置

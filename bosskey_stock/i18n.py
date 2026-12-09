@@ -127,6 +127,43 @@ _T = {
     "reorder_cancelled": ("Cancelled.", "已取消。"),
     "reorder_grabbed": ("Picked up:", "已拿起:"),
     "reorder_deleted": ("marked for delete:", "标记删除:"),
+    # 导入 / 导出
+    "transfer_exported": (
+        "Exported {n} codes, {g} groups, {p} positions.",
+        "已导出 {n} 个代码、{g} 个分组、{p} 条持仓。",
+    ),
+    "transfer_exported_to": ("Exported to {path}", "已导出到 {path}"),
+    "transfer_imported": (
+        "Imported: {n} new codes, {p} new positions, {g} groups.",
+        "已导入：新增 {n} 个代码、{p} 条持仓、{g} 个分组。",
+    ),
+    "transfer_replaced": (
+        "Replaced: {n} codes, {g} groups, {p} positions. Backup: {path}",
+        "已替换：{n} 个代码、{g} 个分组、{p} 条持仓。备份：{path}",
+    ),
+    "transfer_nothing": ("Nothing to export.", "没有可导出的数据。"),
+    "transfer_bad_json": ("Not a valid JSON file: {detail}", "不是合法的 JSON 文件：{detail}"),
+    "transfer_not_object": (
+        "Import file must be a JSON object.",
+        "导入文件必须是一个 JSON 对象。",
+    ),
+    "transfer_bad_format": (
+        "Not a bosskey-stock export file (format field mismatch).",
+        "不是 bosskey-stock 的导出文件（format 字段不匹配）。",
+    ),
+    "transfer_bad_version": ("Unreadable file version.", "无法识别的文件版本。"),
+    "transfer_newer_version": (
+        "File version {version} is newer than supported ({supported}).",
+        "文件版本 {version} 高于本版本支持的 {supported}，请先升级。",
+    ),
+    "transfer_bad_watchlist": ("Malformed watchlist in file.", "文件中的自选列表格式有误。"),
+    "transfer_bad_groups": ("Malformed groups in file.", "文件中的分组格式有误。"),
+    "transfer_bad_holdings": ("Malformed holdings in file.", "文件中的持仓格式有误。"),
+    "transfer_bad_holding": ("Malformed position for {code}.", "{code} 的持仓数据格式有误。"),
+    "transfer_bad_code": ("Invalid code in file: {code}", "文件中的代码无效：{code}"),
+    "transfer_file_not_found": ("File not found: {path}", "文件不存在：{path}"),
+    "transfer_read_failed": ("Cannot read {path}: {detail}", "无法读取 {path}：{detail}"),
+    "transfer_write_failed": ("Cannot write {path}: {detail}", "无法写入 {path}：{detail}"),
 }
 
 

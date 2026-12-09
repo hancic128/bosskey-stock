@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from . import app, config, data
+from . import app, config, data, transfer
 from .i18n import LANG_NAMES, lang
 
 
@@ -53,6 +53,18 @@ _HELP_ADD_EPILOG = """\
   bosskey add 510300 508000 113550     ETF / REITs / 可转债
   bosskey add fu:110022                场外基金（净值型，4 位小数）
   bosskey add sh:000001                强制取上证指数"""
+
+
+_HELP_TRANSFER_EPILOG = """\
+交换格式为 JSON，只含数据（自选 / 分组 / 持仓），不含界面偏好（语言 / 单色 / 刷新间隔）。
+
+  bosskey export > backup.json         导出到标准输出（可管道）
+  bosskey export -o backup.json        导出到文件
+  bosskey import backup.json           合并导入：自选取并集、持仓按文件覆盖
+  bosskey import backup.json --replace 整体替换（覆盖前自动备份到 ~/.bosskey.toml.bak）
+  cat backup.json | bosskey import -   从标准输入读取
+
+导入前会完整校验文件；文件不合法则一个字节都不写入。"""
 
 
 def _build_parser():
@@ -159,6 +171,36 @@ def _build_parser():
     pr.add_argument("code", metavar="CODE", help="代码（或 sh:000001 / fu:110022 形式的键）")
 
     _sub(ppos, "list", help="查看全部持仓")
+
+    p_exp = _sub(
+        sub,
+        "export",
+        help="导出数据（自选 + 分组 + 持仓）为 JSON",
+        epilog=_HELP_TRANSFER_EPILOG,
+    )
+    p_exp.add_argument(
+        "-o",
+        "--output",
+        metavar="FILE",
+        help="写入文件；缺省输出到标准输出（可管道给别的工具）",
+    )
+
+    p_imp = _sub(
+        sub,
+        "import",
+        help="从 JSON 文件导入数据",
+        epilog=_HELP_TRANSFER_EPILOG,
+    )
+    p_imp.add_argument(
+        "path",
+        metavar="PATH",
+        help="导入文件路径；用 - 表示从标准输入读取",
+    )
+    p_imp.add_argument(
+        "--replace",
+        action="store_true",
+        help="整体替换：自选/分组/持仓完全按文件来（覆盖前自动备份到 ~/.bosskey.toml.bak）",
+    )
 
     return parser
 
@@ -627,8 +669,87 @@ def main():
                 _print_positions(positions, tr)
             else:
                 print(tr("cli_no_positions"))
+    elif cmd == "export":
+        _cmd_export(args, tr)
+    elif cmd == "import":
+        _cmd_import(args, tr)
     else:
         parser.print_help()
+
+
+# ── 导入 / 导出 ─────────────────────────────────────────
+
+
+def _cmd_export(args, tr):
+    """导出数据为 JSON；缺省写标准输出，-o 写文件。"""
+    payload = config.export_data()
+    text = transfer.render(payload)
+    summary = tr(
+        "transfer_exported",
+        n=len(payload["watchlist"]),
+        g=len(payload["groups"]),
+        p=len(payload["holdings"]),
+    )
+    if args.output:
+        try:
+            with open(args.output, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            print(tr("transfer_write_failed", path=args.output, detail=e))
+            return
+        print(tr("transfer_exported_to", path=args.output))
+        print(summary)
+    else:
+        # 标准输出模式：JSON 正文独占 stdout，摘要走 stderr，
+        # 否则 `bosskey export > backup.json` 会把摘要写进 JSON 文件里。
+        sys.stdout.write(text)
+        print(summary, file=sys.stderr)
+
+
+def _cmd_import(args, tr):
+    """从文件（或标准输入）导入数据；先完整校验，再落盘。"""
+    path = args.path
+    if path == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except FileNotFoundError:
+            print(tr("transfer_file_not_found", path=path))
+            return
+        except OSError as e:
+            print(tr("transfer_read_failed", path=path, detail=e))
+            return
+
+    try:
+        payload = transfer.parse_payload(text)
+    except transfer.TransferError as e:
+        print(tr(e.key, **e.fmt))
+        return
+
+    if args.replace:
+        backup = config.backup_config()
+        config.import_data(payload, replace=True)
+        print(
+            tr(
+                "transfer_replaced",
+                n=len(payload["watchlist"]),
+                g=len(payload["groups"]),
+                p=len(payload["holdings"]),
+                path=backup,
+            )
+        )
+    else:
+        added_codes, added_holdings = config.import_data(payload, replace=False)
+        print(
+            tr(
+                "transfer_imported",
+                n=added_codes,
+                p=added_holdings,
+                g=len(payload["groups"]),
+            )
+        )
 
 
 if __name__ == "__main__":
