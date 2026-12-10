@@ -42,10 +42,10 @@ _INDEX_SHORT_KEYS = {
 
 
 # ── 列分组与竖线分隔 ─────────────────────────────────────────
-# 自然分组：标识 / 行情 / 交易 / 持仓 / 收益 / 今日。
+# 自然分组：标识 / 行情 / 交易 / 持仓 / 仓位 / 收益 / 今日。
 # 仅在每个分组**首列**前注入 `│`，让组与组之间出现竖线、组内不出现；
 # 表格整体仍用 HORIZONTALS box（行间 `─` 分隔，无外框）。
-_GROUP_STARTS = frozenset({"Price", "Vol", "Pos", "HoldP/L", "TodayP/L"})
+_GROUP_STARTS = frozenset({"Price", "Vol", "Pos", "MktVal", "HoldP/L", "TodayP/L"})
 
 
 def _with_sep(text):
@@ -90,7 +90,7 @@ def _fmt_vol(shares):
 
 # 模式 0 基础列；change_pct 列按语言取表头（Chg% / 涨跌幅）
 _BASE_COLS = ("Code", "Name", "Price", "Chg%", "Chg", "Vol", "Open", "High", "Low")
-_DISPLAY_MODES = 4  # 0=基础, 1=+持仓/成本, 2=+持仓收益, 3=+今日收益
+_DISPLAY_MODES = 5  # 0=基础, 1=+持仓/成本, 2=+市值/占比, 3=+持仓收益, 4=+今日收益
 
 
 def _pos_metrics(s, holdings):
@@ -106,11 +106,26 @@ def _pos_metrics(s, holdings):
     return {
         "shares": shares,
         "cost": cost,
+        "mkt_val": price * shares,
         "hold_pl": (price - cost) * shares,
         "hold_pct": (price - cost) / cost * 100,
         "today_pl": s["change"] * shares if s["change"] is not None else None,
         "today_pct": s["change_pct"],
     }
+
+
+def _portfolio_value(stocks, holdings):
+    """全部持仓的总市值 —— 占比列的分母。
+
+    传入**未按分组过滤**的股票列表：占比是「占整个组合多少」，
+    分组视图下也按组合算，切组时数字不跳。
+    """
+    total = 0.0
+    for s in stocks:
+        m = _pos_metrics(s, holdings)
+        if m:
+            total += m["mkt_val"]
+    return total
 
 
 def _pl_style(v, colorize=True):
@@ -195,13 +210,18 @@ _COL_KEYS = {
     "Low": "col_low",
     "Pos": "col_pos",
     "Cost": "col_cost",
+    "MktVal": "col_mkt_val",
+    "Weight": "col_weight",
     "HoldP/L": "col_hold_pl",
     "HoldP/L%": "col_hold_pct",
     "TodayP/L": "col_today_pl",
 }
 
 
-def _build_table(stocks, holdings, mode, tr, colorize=True, group_name=None, has_groups=False):
+def _build_table(
+    stocks, holdings, mode, tr, colorize=True, group_name=None, has_groups=False,
+    portfolio_total=None,
+):
     # 表格标题：始终指明当前视图（分组名或「全部」），有分组时才显示
     title = None
     if has_groups:
@@ -220,14 +240,21 @@ def _build_table(stocks, holdings, mode, tr, colorize=True, group_name=None, has
     if mode >= 1:
         cols += ["Pos", "Cost"]
     if mode >= 2:
-        cols += ["HoldP/L", "HoldP/L%"]
+        cols += ["MktVal", "Weight"]
     if mode >= 3:
+        cols += ["HoldP/L", "HoldP/L%"]
+    if mode >= 4:
         cols += ["TodayP/L"]
     for col in cols:
         header = Text(tr(_COL_KEYS[col]))
         if col in _GROUP_STARTS:
             header = _with_sep(header)
         table.add_column(header)
+
+    # 占比的分母：组合总市值。传 portfolio_total 时用它（主循环传的是
+    # **全量**组合，切分组时占比不跳）；没传就用当前这批股票自算。
+    if portfolio_total is None:
+        portfolio_total = _portfolio_value(stocks, holdings)
 
     for s in stocks:
         price = s["price"]
@@ -259,12 +286,22 @@ def _build_table(stocks, holdings, mode, tr, colorize=True, group_name=None, has
                 row.append(Text("--"))
         if mode >= 2:
             if m:
+                row.append(Text(f"{m['mkt_val']:,.2f}"))
+                if portfolio_total:
+                    row.append(Text(f"{m['mkt_val'] / portfolio_total * 100:.2f}%"))
+                else:
+                    row.append(Text("--"))
+            else:
+                row.append(Text("--"))
+                row.append(Text("--"))
+        if mode >= 3:
+            if m:
                 row.append(Text(f"{m['hold_pl']:+,.2f}", style=_pl_style(m["hold_pl"], colorize)))
                 row.append(Text(f"{m['hold_pct']:+.2f}%", style=_pl_style(m["hold_pct"], colorize)))
             else:
                 row.append(Text("--"))
                 row.append(Text("--"))
-        if mode >= 3:
+        if mode >= 4:
             if m:
                 row.append(Text(f"{m['today_pl']:+,.2f}", style=_pl_style(m["today_pl"], colorize)))
             else:
@@ -298,15 +335,22 @@ def _build_status(stocks, after_hours, offline, update_time, mode, tr):
         if mode >= 1:
             labels.append(tr("col_group_pos_cost"))
         if mode >= 2:
-            labels.append(tr("col_group_hold_pl"))
+            labels.append(tr("col_group_mkt_val"))
         if mode >= 3:
+            labels.append(tr("col_group_hold_pl"))
+        if mode >= 4:
             labels.append(tr("col_group_today_pl"))
         text.append("  " + tr("cols") + " " + " · ".join(labels), style="bright_black")
     return text
 
 
 def _build_summary(stocks, holdings, mode, tr, colorize=True):
-    """底部汇总：总市值/总成本、总收益（率）、今日收益（率）。仅 mode>0 时调用。"""
+    """底部汇总：总市值/总成本、总收益（率）、今日收益（率）。仅 mode>0 时调用。
+
+    阈值跟着**列组**走：某项聚合在它对应的列组出现时才出现 ——
+    总市值/总成本对应「持仓/成本」，总收益对应「持仓盈亏」，今日收益对应「今日盈亏」。
+    占比组的聚合（组合总市值）在 mode≥1 就已经随总市值一起给出了，不重复。
+    """
     cost_val = 0.0
     pos_val = 0.0
     prev_val = 0.0
@@ -328,14 +372,14 @@ def _build_summary(stocks, holdings, mode, tr, colorize=True):
     text = Text()
     if mode >= 1:
         text.append(tr("summary_value_cost", v=f"{pos_val:,.2f}", c=f"{cost_val:,.2f}"))
-    if mode >= 2:
+    if mode >= 3:
         hold_pl = pos_val - cost_val
         hold_pct = hold_pl / cost_val * 100
         text.append("  ·  ")
         text.append(tr("summary_hold_pl"))
         text.append(" ")
         text.append(f"{hold_pl:+,.2f} ({hold_pct:+.2f}%)", style=_pl_style(hold_pl, colorize))
-    if mode >= 3:
+    if mode >= 4:
         denom = prev_val or cost_val
         today_pct = today_pl / denom * 100 if denom else None
         text.append("  ·  ")
@@ -378,11 +422,11 @@ def _build_market_indices_line(indices, tr, colorize=True):
 
 def _build_view(
     stocks, holdings, mode, after, offline, ts, tr, show_help=False, colorize=True,
-    group_name=None, has_groups=False, indices=None,
+    group_name=None, has_groups=False, indices=None, portfolio_total=None,
 ):
     parts = [_build_table(
         stocks, holdings, mode, tr, colorize=colorize, group_name=group_name,
-        has_groups=has_groups,
+        has_groups=has_groups, portfolio_total=portfolio_total,
     )]
     parts.append(_build_status(stocks, after, offline, ts, mode, tr))
     # 底部大盘指数行：状态行下面、汇总行上面；空列表静默跳过（断网不显示整行）
@@ -420,7 +464,7 @@ def main_loop(cfg, lang_code=None):
 
     boss = BossGenerator()
     boss_mode = False
-    mode = 3  # 显示模式：默认全部列（3=全 14 列），t 键逐层收起
+    mode = 4  # 显示模式：默认全部列（4=全 16 列），t 键逐层收起
     show_help = False  # h 键：底部快捷键提示
     # 默认单色；c 键会话内切换，配置 colorize=true 恢复彩色
     colorize = bool(cfg["display"].get("colorize", False))
@@ -451,6 +495,7 @@ def main_loop(cfg, lang_code=None):
                     _group_filter(stocks_cache, groups, group_view), holdings, mode,
                     not _in_session(), offline, ts, tr, show_help, colorize, group_view,
                     bool(group_names), indices_cache,
+                    _portfolio_value(stocks_cache, holdings),
                 ),
                 refresh=True,
             )
@@ -465,7 +510,7 @@ def main_loop(cfg, lang_code=None):
                     if boss_mode:
                         boss.reset()
                 if key == "t":
-                    # 默认全列，按 t 逐层收起：3 → 2 → 1 → 0 → 3 循环
+                    # 默认全列，按 t 逐层收起：4 → 3 → 2 → 1 → 0 → 4 循环
                     mode = (mode - 1) % _DISPLAY_MODES
                 if key == "g":  # 分组循环：全部 → 组1 → … → 组n → 全部
                     if group_names:
@@ -512,6 +557,9 @@ def main_loop(cfg, lang_code=None):
                         _group_filter(stocks_cache, groups, group_view), holdings, mode,
                         after, offline, ts, tr, show_help, colorize, group_view,
                         bool(group_names), indices_cache,
+                        # 占比的分母取**全量组合**市值（未按分组过滤）：
+                        # 占比回答的是「占整个组合多少」，切分组时数字不该跳
+                        _portfolio_value(stocks_cache, holdings),
                     ),
                     refresh=True,
                 )

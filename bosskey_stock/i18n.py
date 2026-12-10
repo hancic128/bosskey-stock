@@ -21,6 +21,8 @@ _T = {
     "col_low": ("Low", "最低"),
     "col_pos": ("Pos", "持仓"),
     "col_cost": ("Cost", "成本"),
+    "col_mkt_val": ("MktVal", "市值"),
+    "col_weight": ("Weight", "占比"),
     "col_hold_pl": ("HoldP/L", "持仓盈亏"),
     "col_hold_pct": ("HoldP/L%", "持仓收益率"),
     "col_today_pl": ("TodayP/L", "今日盈亏"),
@@ -31,6 +33,7 @@ _T = {
     "last_update": ("Last update:", "最近刷新:"),
     "cols": ("Cols:", "列:"),
     "col_group_pos_cost": ("Pos/Cost", "持仓/成本"),
+    "col_group_mkt_val": ("MktVal/Weight", "市值/占比"),
     "col_group_hold_pl": ("HoldP/L", "持仓盈亏"),
     "col_group_today_pl": ("TodayP/L", "今日盈亏"),
     # 大盘指数缩写（底部一行，仅名称 + 涨跌幅）

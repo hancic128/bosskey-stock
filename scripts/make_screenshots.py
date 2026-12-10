@@ -1,8 +1,8 @@
 """重新生成 docs/ 下的截图资源。
 
-- screenshot-normal.svg   : 正常模式（mode 3，含持仓/成本/收益列 + 底部汇总）
+- screenshot-normal.svg   : 正常模式（mode 4，含持仓/成本/市值占比/收益列 + 底部汇总）
 - screenshot-boss.svg     : 老板模式（Docker build 伪日志）
-- screenshot-demo.gif     : 演示动画（按 t 循环 4 种显示模式 → 按 b 切老板模式）
+- screenshot-demo.gif     : 演示动画（按 t 循环 5 种显示模式 → 按 b 切老板模式）
 
 用法:
     python scripts/make_screenshots.py [--gif-only] [--width N]
@@ -27,7 +27,9 @@ from bosskey_stock.boss import BossGenerator
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 
-WIDTH = 132
+# 加了「市值/占比」列组后全列共 16 列：英文 170 宽可完整渲染，
+# 中文表头是双宽字符，需 180 —— 取 180 让两种语言都不换行。
+WIDTH = 180
 GIF_WIDTH = 900
 
 
@@ -132,16 +134,21 @@ def _render_gif_frames():
         (
             app._build_view(stocks, HOLDINGS, 2, False, False, "14:32:05", en, indices=indices),
             900,
-            "press t: +HoldP/L",
+            "press t: +MktVal/Weight",
         ),
         (
             app._build_view(stocks, HOLDINGS, 3, False, False, "14:32:05", en, indices=indices),
+            1000,
+            "press t: +HoldP/L",
+        ),
+        (
+            app._build_view(stocks, HOLDINGS, 4, False, False, "14:32:05", en, indices=indices),
             1000,
             "press t: +TodayP/L",
         ),
         (
             app._build_view(
-                stocks, HOLDINGS, 3, False, False, "14:32:05", zh,
+                stocks, HOLDINGS, 4, False, False, "14:32:05", zh,
                 show_help=True, indices=indices,
             ),
             1200,
@@ -238,9 +245,9 @@ def main():
     indices = _indices()
     en = app.lang("en")["t"]
     if not args.gif_only:
-        print("normal mode SVG (mode 3) ...")
+        print("normal mode SVG (mode 4) ...")
         _export_svg(
-            app._build_view(stocks, HOLDINGS, 3, False, False, "14:32:05", en, indices=indices),
+            app._build_view(stocks, HOLDINGS, 4, False, False, "14:32:05", en, indices=indices),
             DOCS / "screenshot-normal.svg",
             "bosskey: 行情 + 持仓收益",
             width,
