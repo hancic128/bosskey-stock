@@ -8,6 +8,7 @@ from bosskey_stock.app import (
     _build_table,
     _build_view,
     _group_filter,
+    _portfolio_value,
     _pos_metrics,
 )
 from bosskey_stock.i18n import lang
@@ -67,16 +68,71 @@ def test_build_table_columns_grow_with_mode():
     assert len(_build_table(stocks, h, 0, en).columns) == 9
     assert len(_build_table(stocks, h, 1, en).columns) == 11
     assert len(_build_table(stocks, h, 2, en).columns) == 13
-    # mode 3 不追加 TodayP/L%（与 Chg% 重复），共 14 列
-    assert len(_build_table(stocks, h, 3, en).columns) == 14
+    assert len(_build_table(stocks, h, 3, en).columns) == 15
+    # mode 4 不追加 TodayP/L%（与 Chg% 重复），共 16 列
+    assert len(_build_table(stocks, h, 4, en).columns) == 16
     # 中文表头（分组首列前注 `│ `，逐个 header 用 substring 校验）
-    headers = [c.header.plain for c in _build_table(stocks, h, 3, zh).columns]
+    headers = [c.header.plain for c in _build_table(stocks, h, 4, zh).columns]
     assert any("今日盈亏" in h for h in headers)
     assert any("涨跌幅" in h for h in headers)
     assert not any("今日盈亏%" in h for h in headers)
     # 英文：TodayP/L% 不该出现
-    headers_en = [c.header.plain for c in _build_table(stocks, h, 3, en).columns]
+    headers_en = [c.header.plain for c in _build_table(stocks, h, 4, en).columns]
     assert not any("TodayP/L%" in h for h in headers_en)
+
+
+def test_build_table_mkt_val_and_weight_columns():
+    """仓位组：市值 = 现价×份额；占比 = 该股市值 / 组合总市值。"""
+    tr = lang("en")["t"]
+    # 600519: 1690×100 = 169,000；000001: 12.30×300 = 3,690 → 合计 172,690
+    a = _stock()
+    b = _stock()
+    b.update(
+        {
+            "code": "000001",
+            "name": "平安银行",
+            "price": 12.30,
+            "pre_close": 12.40,
+            "change": -0.10,
+            "change_pct": -0.81,
+        }
+    )
+    h = {"600519": {"shares": 100, "cost": 1600.0}, "000001": {"shares": 300, "cost": 12.34}}
+    table = _build_table([a, b], h, 2, tr)
+    # mode 2：Code Name Price Chg% Chg Vol Open High Low | Pos Cost | MktVal Weight
+    assert table.columns[11]._cells[0].plain.endswith("169,000.00")
+    assert table.columns[12]._cells[0].plain.endswith("97.86%")
+    assert table.columns[11]._cells[1].plain.endswith("3,690.00")
+    assert table.columns[12]._cells[1].plain.endswith("2.14%")
+
+
+def test_build_table_weight_uses_full_portfolio():
+    """占比的分母是**全量组合**：切分组时不按组内小计重算。"""
+    tr = lang("en")["t"]
+    b = _stock()
+    b.update({"code": "000001", "price": 12.30})
+    h = {"600519": {"shares": 100, "cost": 1600.0}, "000001": {"shares": 300, "cost": 12.34}}
+    # 只渲染分组里的 000001，但分母仍是整个组合
+    table = _build_table([b], h, 2, tr, portfolio_total=172690.0)
+    assert table.columns[12]._cells[0].plain.endswith("2.14%")
+
+
+def test_build_table_no_holding_shows_dashes():
+    """无持仓的行：市值与占比都是 --（不显示 0.00 / 0.00%）。"""
+    tr = lang("en")["t"]
+    table = _build_table([_stock()], {}, 2, tr)
+    assert table.columns[11]._cells[0].plain.endswith("--")
+    assert table.columns[12]._cells[0].plain.endswith("--")
+
+
+def test_portfolio_value():
+    """组合总市值 = Σ 现价×份额；无持仓返回 0。"""
+    a = _stock()
+    b = _stock()
+    b.update({"code": "000001", "price": 12.30})
+    h = {"600519": {"shares": 100, "cost": 1600.0}, "000001": {"shares": 300, "cost": 12.34}}
+    assert _portfolio_value([a, b], h) == pytest.approx(172690.0)
+    assert _portfolio_value([a], {}) == 0
 
 
 def test_build_table_etf_price_precision():
@@ -117,16 +173,21 @@ def test_build_summary_modes():
     s1 = _build_summary(stocks, h, 1, en).plain
     assert "Value 169,000.00" in s1
     assert "Cost 160,000.00" in s1
+    # mode 2 是「市值/占比」列组，聚合项不变（总市值/总成本已在 mode 1 给出）
     s2 = _build_summary(stocks, h, 2, en).plain
-    assert "HoldP/L +9,000.00 (+5.62%)" in s2
+    assert "Value 169,000.00" in s2
+    assert "HoldP/L" not in s2
     s3 = _build_summary(stocks, h, 3, en).plain
-    assert "TodayP/L +1,500.00 (+0.90%)" in s3
+    assert "HoldP/L +9,000.00 (+5.62%)" in s3
+    assert "TodayP/L" not in s3
+    s4 = _build_summary(stocks, h, 4, en).plain
+    assert "TodayP/L +1,500.00 (+0.90%)" in s4
     # 中文汇总
     s1z = _build_summary(stocks, h, 1, zh).plain
     assert "市值 169,000.00" in s1z
     assert "成本 160,000.00" in s1z
-    s3z = _build_summary(stocks, h, 3, zh).plain
-    assert "今日盈亏 +1,500.00 (+0.90%)" in s3z
+    s4z = _build_summary(stocks, h, 4, zh).plain
+    assert "今日盈亏 +1,500.00 (+0.90%)" in s4z
 
 
 def test_build_summary_empty():
@@ -341,17 +402,17 @@ def test_main_loop_defaults_to_mono(monkeypatch):
 
 
 def test_main_loop_defaults_to_all_columns(monkeypatch):
-    """默认展示全部列：首次渲染 mode=3（全 14 列）。"""
+    """默认展示全部列：首次渲染 mode=4（全 16 列）。"""
     calls = _run_main_loop(monkeypatch, {"refresh_interval": 3, "lang": "en"})
-    assert calls and calls[0][0][2] == 3
+    assert calls and calls[0][0][2] == 4
 
 
 def test_main_loop_t_key_collapses_columns(monkeypatch):
-    """默认全列下 t 键逐层收起：3 → 2 → 1 → 0 循环。"""
+    """默认全列下 t 键逐层收起：4 → 3 → 2 → 1 → 0 循环。"""
     calls = _run_main_loop(
-        monkeypatch, {"refresh_interval": 3, "lang": "en"}, keys=("t", "t", "t", "q")
+        monkeypatch, {"refresh_interval": 3, "lang": "en"}, keys=("t", "t", "t", "t", "q")
     )
-    assert [c[0][2] for c in calls] == [3, 2, 1, 0]
+    assert [c[0][2] for c in calls] == [4, 3, 2, 1, 0]
 
 
 def test_main_loop_colorize_from_config(monkeypatch):
@@ -398,11 +459,12 @@ def test_build_table_otc_fund_fractional_shares():
     """场外份额是小数（按金额申购）：352.4 份原样显示，成本净值 4 位，收益按小数份额算。"""
     tr = lang("en")["t"]
     h = {"fu:110022": {"shares": 352.4, "cost": 2.8123}}
-    table = _build_table([_otc_fund()], h, 2, tr)
+    # mode 3：Pos Cost | MktVal Weight | HoldP/L HoldP/L%
+    table = _build_table([_otc_fund()], h, 3, tr)
     assert table.columns[9]._cells[0].plain.endswith("352.4")  # Pos
     assert table.columns[10]._cells[0].plain.endswith("2.8123")  # Cost（4 位）
     # HoldP/L = (2.8377 - 2.8123) * 352.4 = +8.95096
-    assert table.columns[11]._cells[0].plain.endswith("+8.95")
+    assert table.columns[13]._cells[0].plain.endswith("+8.95")
 
 
 def test_build_table_integer_shares_unchanged():
