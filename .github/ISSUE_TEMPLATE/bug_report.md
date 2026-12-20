@@ -26,7 +26,7 @@ assignees: ""
 **环境**
 - OS: [e.g. macOS 14.5, Ubuntu 22.04]
 - Python 版本: [e.g. 3.10.12]
-- astock 版本: [e.g. 0.1.0]
+- bosskey-stock 版本: [e.g. 0.1.0]
 - 终端模拟器: [e.g. iTerm2, Terminal.app, tmux]
 
 **附加信息**

@@ -54,3 +54,34 @@ def test_lang_keys_exist_for_all_used():
     src = inspect.getsource(app)
     keys = {k for k in set(i18n._T) if f'tr("{k}")' in src or f"tr('{k}')" in src}
     assert keys, "未检测到 app.py 中的 tr() 调用"
+
+
+def test_no_dead_i18n_keys():
+    """文案表里不该有没人用的 key —— 用不到的条目迟早漂移成两套文案。
+
+    key 的使用点有四种：tr("key") 字面量、_COL_KEYS / _INDEX_SHORT_KEYS 这类
+    映射表的**值**、以及 GroupError / ConfigError / TransferError 抛出的 key。
+    """
+    import inspect
+    import re
+
+    import bosskey_stock.app as app
+    import bosskey_stock.boss as boss
+    import bosskey_stock.config as config
+    import bosskey_stock.transfer as transfer
+    from bosskey_stock import __main__ as cli_main
+    from bosskey_stock import i18n
+
+    src = "\n".join(
+        inspect.getsource(m) for m in (app, boss, config, transfer, cli_main)
+    )
+    # tr("key") 与 tr(\n    "key", ... 两种写法都算
+    used = set(re.findall(r"""tr\(\s*["']([a-z0-9_]+)["']""", src))
+    used |= set(
+        re.findall(r"""(?:GroupError|ConfigError|TransferError)\(["']([a-z0-9_]+)["']""", src)
+    )
+    used |= set(app._COL_KEYS.values())
+    used |= set(app._INDEX_SHORT_KEYS.values())
+
+    dead = sorted(k for k in i18n._T if k not in used)
+    assert not dead, f"i18n 文案表里有没人用的 key: {dead}"

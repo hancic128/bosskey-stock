@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from . import app, config, data, transfer
+from . import __version__, app, config, data, transfer
 from .i18n import LANG_NAMES, lang
 
 
@@ -81,6 +81,12 @@ def _build_parser():
     )
     _zh(parser)
     parser.add_argument("-h", "--help", action="help", help="显示帮助并退出")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"bosskey {__version__}",
+        help="显示版本号并退出",
+    )
     parser.add_argument(
         "--lang",
         choices=sorted(LANG_NAMES),
@@ -338,6 +344,16 @@ def _resolve_add(code, tr):
     return _pick_by_rule(digits, cands, tr)
 
 
+def _resolve_all(codes, tr):
+    """批量解析多个代码：一次网络请求拿回所有候选，再逐个定键。
+
+    逐个 _resolve_add 就是 N 次探测请求（每个代码要问 3 个交易所）；
+    先 prefetch 一把，probe 直接查表命中，N 个代码只花 1 次请求。
+    """
+    data.prefetch(codes)
+    return [k for k in (_resolve_add(c, tr) for c in codes) if k]
+
+
 def _choose_remove(code, matches, tr):
     """多条命中：列出存储键 + 名称，让用户选一条或全部；EOF 取消。"""
     names = {s["code"]: s["name"] for s in (data.fetch(matches) or [])}
@@ -363,7 +379,7 @@ def _run_group_cmd(args, tr):
     sub = args.group_cmd
     try:
         if sub == "add":
-            keys = [k for k in (_resolve_add(c, tr) for c in args.codes) if k]
+            keys = _resolve_all(args.codes, tr)
             config.group_add(args.name, *keys)
             print(tr("group_added", name=args.name, codes=", ".join(keys) or "-"))
         elif sub == "rm":
@@ -373,7 +389,7 @@ def _run_group_cmd(args, tr):
             config.group_rename(args.old, args.new)
             print(tr("group_renamed", old=args.old, new=args.new))
         elif sub == "add-codes":
-            keys = [k for k in (_resolve_add(c, tr) for c in args.codes) if k]
+            keys = _resolve_all(args.codes, tr)
             if keys:
                 config.group_add_codes(args.name, *keys)
                 print(tr("group_codes_added", name=args.name, codes=", ".join(keys)))
@@ -489,6 +505,10 @@ def _interactive_reorder(tr, group=None):
                         config.reorder_group(group, order)
                     if deleted:
                         config.remove_codes(*deleted)
+                        # 删出自选 ≠ 删持仓：留个提示，别让人以为持仓也没了
+                        kept = [c for c in deleted if c in config.list_positions()]
+                        if kept:
+                            console.print(tr("cli_pos_kept", codes=", ".join(kept)))
                     console.print(tr("reorder_saved"))
                     return
                 if key == "d":  # 标记/取消标记删除
@@ -581,6 +601,10 @@ class GroupTitle:
 
 
 def main():
+    """CLI 入口：解析参数、分发子命令。
+
+    配置读不出来（文件损坏）时给一句话提示并以非零码退出，而不是甩 traceback。
+    """
     parser = _build_parser()
     args = parser.parse_args()
 
@@ -589,6 +613,16 @@ def main():
             print(f"{code}: {LANG_NAMES[code]}")
         return
 
+    try:
+        _dispatch(args, parser)
+    except config.ConfigError as e:
+        # 配置坏了连语言都读不出来：按 --lang（缺省英文）报错
+        print(lang(args.lang or "en")["t"](e.key, **e.fmt))
+        sys.exit(1)
+
+
+def _dispatch(args, parser):
+    """按子命令分发。"""
     lang_code = args.lang if args.lang else config.get_lang()
     tr = lang(lang_code)["t"]
 
@@ -599,7 +633,7 @@ def main():
         return
 
     if cmd == "add":
-        keys = list(dict.fromkeys(k for k in (_resolve_add(c, tr) for c in args.codes) if k))
+        keys = list(dict.fromkeys(_resolve_all(args.codes, tr)))
         if keys:
             existing = set(config.list_codes())
             config.add_codes(*keys)
@@ -616,8 +650,9 @@ def main():
                     print(tr("cli_already", code=k))
     elif cmd == "rm":
         removed = []
+        stored = config.list_codes()  # 一次读盘，后面按它匹配
         for c in args.codes:
-            matches = _match_stored(c)
+            matches = _match_stored(c, stored)
             if not matches:
                 print(tr("cli_not_in_list", code=c))
                 continue
@@ -627,6 +662,11 @@ def main():
                 removed.extend(chosen)
         if removed:
             print(tr("cli_removed", codes=", ".join(removed)))
+            # rm 只动自选列表，持仓留着（删持仓是 `pos rm` 的事）——
+            # 但要提醒：脱离自选后这份持仓在 TUI 里不再计入组合市值
+            kept = [c for c in removed if c in config.list_positions()]
+            if kept:
+                print(tr("cli_pos_kept", codes=", ".join(kept)))
     elif cmd == "list":
         if args.interactive:
             _interactive_reorder(tr, group=args.group)

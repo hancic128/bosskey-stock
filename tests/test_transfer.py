@@ -259,8 +259,8 @@ def test_export_data_roundtrip(cfg_path):
     config.group_add("持仓", "000001")
     config.add_position("600519", 100, 1500.5)
     payload = config.export_data()
-    # add_position 把持仓代码排序后补进自选，故 600519 排在 sh:000001 之前
-    assert payload["watchlist"] == ["000001", "600519", "sh:000001"]
+    # add_position 把持仓代码追加到自选末尾，不重排既有顺序
+    assert payload["watchlist"] == ["000001", "sh:000001", "600519"]
     assert payload["groups"] == {"持仓": ["000001"]}
     assert payload["holdings"]["600519"] == {"shares": 100, "cost": 1500.5}
 

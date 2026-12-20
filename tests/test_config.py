@@ -457,3 +457,64 @@ def test_remove_codes_cleans_groups():
             assert cfg.get_groups() == {"A": ["000001"], "B": []}  # 组内同步清除
         finally:
             cfg.CONFIG_PATH = orig
+
+
+# ── 配置读不出来 / 顺序不被抹掉 ───────────────────────────
+
+
+def test_load_missing_watchlist_section():
+    """手写的配置缺 [watchlist] 段：补空列表，不让调用方撞 NonExistentKey。"""
+    with tempfile.TemporaryDirectory(prefix=_PREFIX) as tmp:
+        cfg, orig = _monkey_patch_cfg(tmp)
+        try:
+            with open(cfg.CONFIG_PATH, "w") as f:
+                f.write('[display]\nlang = "en"\n')
+            loaded = cfg.load()
+            assert list(loaded["watchlist"]["codes"]) == []
+        finally:
+            cfg.CONFIG_PATH = orig
+
+
+def test_load_missing_codes_key():
+    """有 [watchlist] 但没有 codes 键：同样补空列表。"""
+    with tempfile.TemporaryDirectory(prefix=_PREFIX) as tmp:
+        cfg, orig = _monkey_patch_cfg(tmp)
+        try:
+            with open(cfg.CONFIG_PATH, "w") as f:
+                f.write("[watchlist]\n")
+            assert list(cfg.load()["watchlist"]["codes"]) == []
+        finally:
+            cfg.CONFIG_PATH = orig
+
+
+def test_load_corrupt_toml_raises_config_error():
+    """配置损坏：抛 ConfigError（带 i18n key），不静默改写用户的文件。"""
+    with tempfile.TemporaryDirectory(prefix=_PREFIX) as tmp:
+        cfg, orig = _monkey_patch_cfg(tmp)
+        try:
+            with open(cfg.CONFIG_PATH, "w") as f:
+                f.write("[watchlist\ncodes = broken\n")
+            try:
+                cfg.load()
+            except cfg.ConfigError as e:
+                assert e.key == "cli_config_corrupt"
+            else:
+                raise AssertionError("损坏的配置应抛 ConfigError")
+            # 文件保持原样：没有被偷偷换成默认配置
+            with open(cfg.CONFIG_PATH) as f:
+                assert "broken" in f.read()
+        finally:
+            cfg.CONFIG_PATH = orig
+
+
+def test_add_position_preserves_watchlist_order():
+    """add_position 追加到自选末尾，不重排用户调过的顺序。"""
+    with tempfile.TemporaryDirectory(prefix=_PREFIX) as tmp:
+        cfg, orig = _monkey_patch_cfg(tmp)
+        try:
+            cfg.remove_codes("000001")
+            cfg.reorder_codes(["600519", "300750"])
+            cfg.add_position("000001", 100, 11.0)
+            assert cfg.list_codes() == ["600519", "300750", "000001"]
+        finally:
+            cfg.CONFIG_PATH = orig

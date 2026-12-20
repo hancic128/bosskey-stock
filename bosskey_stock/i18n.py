@@ -115,8 +115,26 @@ _T = {
     "cli_choose_rm": ("Select [1-{n}, a = all]: ", "请选择 [1-{n}，a = 全部]: "),
     "cli_not_in_list": ("Not in watchlist: {code}", "不在监控列表中: {code}"),
     "cli_already": ("Already in watchlist: {code}", "已在监控列表中: {code}"),
+    "cli_pos_kept": (
+        "Position kept: {codes} — no longer monitored, so it counts no more in the "
+        "TUI total. Remove it with `bosskey pos rm CODE`.",
+        "持仓仍在: {codes} —— 已脱离监控列表，不再计入 TUI 的组合市值；"
+        "要删用 `bosskey pos rm CODE`。",
+    ),
+    # 配置文件读不出来
+    "cli_config_corrupt": (
+        "Config file is corrupt: {path} ({detail}). Fix or delete it, then retry.",
+        "配置文件已损坏: {path}（{detail}）。修好或删掉后重试。",
+    ),
+    "cli_config_unreadable": (
+        "Cannot read config file: {path} ({detail}).",
+        "无法读取配置文件: {path}（{detail}）。",
+    ),
+    "not_a_tty": (
+        "Not a terminal: the quote board needs an interactive terminal.",
+        "不是终端：盯盘界面需要交互式终端。",
+    ),
     # Reorder TUI
-    "reorder_loading": ("Fetching names...", "正在获取名称..."),
     "reorder_title": (
         "Reorder/delete (↑/↓ or k/j move · Space pick/drop · d mark delete · s save · q cancel)",
         "调整顺序/删除 (↑/↓ 或 k/j 移动 · 空格 拿起/放下 · d 标记删除 · s 保存 · q 取消)",
@@ -144,7 +162,6 @@ _T = {
         "Replaced: {n} codes, {g} groups, {p} positions. Backup: {path}",
         "已替换：{n} 个代码、{g} 个分组、{p} 条持仓。备份：{path}",
     ),
-    "transfer_nothing": ("Nothing to export.", "没有可导出的数据。"),
     "transfer_bad_json": ("Not a valid JSON file: {detail}", "不是合法的 JSON 文件：{detail}"),
     "transfer_not_object": (
         "Import file must be a JSON object.",

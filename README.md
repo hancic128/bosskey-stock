@@ -5,7 +5,7 @@
   <img src="https://img.shields.io/pypi/dd/bosskey-stock?label=downloads%2Fday&color=blue" alt="Downloads/Day">
   <img src="https://img.shields.io/pypi/dw/bosskey-stock?label=downloads%2Fweek&color=blue" alt="Downloads/Week">
   <img src="https://img.shields.io/pypi/dm/bosskey-stock?label=downloads%2Fmonth&color=blue" alt="Downloads/Month">
-  <img src="https://img.shields.io/github/contributors/Angryshark128/bosskey-stock" alt="Contributors">
+  <img src="https://img.shields.io/github/contributors/hancic128/bosskey-stock" alt="Contributors">
 </p>
 
 <h1 align="center">BossKey-Stock — 终端摸鱼盯盘工具</h1>
@@ -62,6 +62,8 @@
 | 🌐 **中英界面** | 默认英文伪装，`l` 键 / `--lang {en,zh}` / 配置 `display.lang` 随时切中文；**`--help` 恒为中文**，不随语言切换 |
 | 🕶️ **英文伪装** | 界面与 CLI 输出默认全英文，英文非母语一眼难读，继续强化「在工作」的伪装；帮助文本是例外（伪装无收益，看得懂更要紧） |
 | 🌐 **离线检测** | 网络断开时黄色 `[Offline]` 提示，续网自动恢复 |
+| 🧯 **配置容错** | 配置文件损坏 / 手写缺段都给出清晰提示，不甩 traceback、也不偷改你的文件；`rm` 只移出自选列表，持仓保留并提醒（删持仓用 `pos rm`） |
+| 🪶 **少写屏** | 没有新数据就不重绘 —— 备屏每帧都要重写整屏字节，休市时不再每 0.5s 空转一次 |
 
 ## 支持的品种
 
@@ -144,7 +146,7 @@ pip install bosskey-stock
 ### 从源码
 
 ```bash
-git clone https://github.com/Angryshark128/bosskey-stock.git
+git clone https://github.com/hancic128/bosskey-stock.git
 cd bosskey-stock
 pip install -e .
 ```
@@ -157,11 +159,14 @@ pip install -e .
 # 启动盯盘
 bosskey
 
+# 看版本号
+bosskey --version
+
 # 添加代码到监控列表（股票 / ETF / LOF / REITs / 债券 / 回购 混着填都行）
 bosskey add 601318 000858
 bosskey add 510300 508000 113550
 
-# 移除代码
+# 移除代码（只动自选列表；该代码有持仓的话会保留持仓并提醒）
 bosskey rm 000001
 
 # 查看当前监控列表
@@ -251,6 +256,10 @@ codes = ["000001", "600519", "300750"]
 
 > 持仓可用 `bosskey pos add/rm/list` 管理；`pos add` 交互式多选监控列表中的股票并逐个录入股数与成本价。
 
+配置写坏了**不会被静默改写**：语法出错时命令会告诉你文件路径与出错位置，并以非零码退出 —— 成本价是手敲的财务数据，不该被程序悄悄换成一份默认配置。手写配置漏了 `[watchlist]` 段照样能用（视为空的自选列表）。
+
+`pos add` 录入的持仓代码会**追加到自选列表末尾**，不会重排你用 `list -i` 调过的顺序。
+
 ## 数据导入 / 导出
 
 换机器、备份、分享配置时用 `export` / `import`：
@@ -325,7 +334,7 @@ cat backup.json | bosskey import -      # 从标准输入导入
 ```
 bosskey-stock/
 ├── bosskey_stock/
-│   ├── __init__.py        # 包标记
+│   ├── __init__.py        # 包标记与 __version__
 │   ├── __main__.py        # CLI 入口，子命令路由
 │   ├── app.py             # 主循环：Rich Live + 非阻塞键盘输入
 │   ├── data.py            # Sina 数据层，GBK 编码解析
@@ -334,11 +343,16 @@ bosskey-stock/
 │   ├── transfer.py        # 导入/导出：JSON 交换格式的构造、解析与校验
 │   └── i18n.py            # 中英文案表与语言解析
 ├── tests/
-│   ├── test_data.py       # 数据解析测试
-│   ├── test_config.py     # 配置管理测试
-│   ├── test_boss.py       # 老板模式测试
-│   ├── test_transfer.py   # 导入/导出测试
-│   └── test_cli_transfer.py  # 导入/导出 CLI 测试
+│   ├── test_data.py       # 数据层：解析、HTTP 状态、批量预取
+│   ├── test_config.py     # 配置读写
+│   ├── test_app.py        # TUI 渲染与主循环
+│   ├── test_cli_resolve.py  # CLI 代码消歧、删除、报错
+│   ├── test_cli_transfer.py  # 导入/导出 CLI
+│   ├── test_transfer.py   # 交换格式构造与校验
+│   ├── test_i18n.py       # 中英文案
+│   ├── test_boss.py       # 老板模式
+│   ├── test_reorder.py    # 交互式排序
+│   └── test_help.py       # CLI 帮助
 ├── docs/
 │   └── design.md          # 架构设计文档
 ├── pyproject.toml          # 打包与项目配置
@@ -362,8 +376,8 @@ bosskey-stock/
 
 | | 贡献 |
 | --- | --- |
-| [<img src="https://github.com/mcxue.png?size=64" width="32" height="32" alt="mcxue">](https://github.com/mcxue) | **[@mcxue](https://github.com/mcxue)** — 代码贡献：单色模式（`c` 键切换）、`list -i` 交互式排序/删除、ETF 与北交所（4/8/92 开头）代码支持（[PR #3](https://github.com/Angryshark128/bosskey-stock/pull/3)） |
-| [<img src="https://github.com/vhmlee-dev.png?size=64" width="32" height="32" alt="vhmlee-dev">](https://github.com/vhmlee-dev) | **[@vhmlee-dev](https://github.com/vhmlee-dev)** — 提出 ETF 支持需求（[Issue #4](https://github.com/Angryshark128/bosskey-stock/issues/4)） |
+| [<img src="https://github.com/mcxue.png?size=64" width="32" height="32" alt="mcxue">](https://github.com/mcxue) | **[@mcxue](https://github.com/mcxue)** — 代码贡献：单色模式（`c` 键切换）、`list -i` 交互式排序/删除、ETF 与北交所（4/8/92 开头）代码支持（[PR #3](https://github.com/hancic128/bosskey-stock/pull/3)） |
+| [<img src="https://github.com/vhmlee-dev.png?size=64" width="32" height="32" alt="vhmlee-dev">](https://github.com/vhmlee-dev) | **[@vhmlee-dev](https://github.com/vhmlee-dev)** — 提出 ETF 支持需求（[Issue #4](https://github.com/hancic128/bosskey-stock/issues/4)） |
 
 ## License
 
