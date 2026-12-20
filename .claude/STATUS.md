@@ -1,6 +1,6 @@
 # STATUS
 
-## [2026-12-19] v0.8.0 — 健壮性 + 性能清理（未推送）
+## [2026-12-19] v0.8.0 — 健壮性 + 性能清理
 
 ### 现状
 - 一次「优化空间」审计后的落地：7 个确认的 bug + 4 处性能/仓库卫生问题，全部有测试守住。
@@ -9,7 +9,7 @@
 - **性能**：`requests.Session` 复用连接（29.7ms → 12.8ms）；`data.prefetch()` 批量预取 —— `add` 3 个代码从 3 次请求 47ms → 1 次请求 9.5ms；TUI 只在有变化时重绘（备屏每帧 ~8-17KB，休市时原来每 0.5s 空转一次）；状态栏「最近刷新」改为上次取数时刻（此前显示墙上时间，最多比数据新 3 秒）。
 - **仓库卫生**：仓库地址统一到 `hancic128/bosskey-stock`（README / pyproject / design.md 三处各错一个）；`astock` 残留（CONTRIBUTING / LICENSE / issue 模板）；`setuptools>=77`（PEP 639 license 要 77）；清 2 条死 i18n key + 新增「无死 key」测试；`--version` / `__version__`；CI lint 覆盖 `tests/`。
 - 250 个测试全绿（+17）；ruff check 通过；改动文件 ruff format 无新增漂移。
-- **未推送**（用户要求）：改动在本地分支 `feature/robustness-and-perf`。
+- **已发布**：分支 `feature/robustness-and-perf` → PR #9（squash merge `90c8497`）→ tag `v0.8.0` → GitHub Release → `publish.yml` 经 OIDC 发 PyPI 成功，PyPI latest = 0.8.0。
 
 ### 决策要点
 - 不改用 `ruff format --check` 卡 CI：`app.py` 的紧凑多行签名是既有写法，ruff 一律拆成一参数一行（实测 `skip-magic-trailing-comma` / `preview` 都不行）。已在 CONTRIBUTING 写明。
@@ -24,7 +24,7 @@
 - [x] CLI：`--version` + `_resolve_all` 预取 + rm 持仓提醒 — P0
 - [x] 文档：README / CHANGELOG / design.md / CONTRIBUTING / LICENSE / issue 模板 — P0
 - [x] 测试 +17，250 全绿；ruff check 通过 — P0
-- [ ] 推送分支 → PR → 合并 main → tag v0.8.0 → Release 发布 PyPI — P1（等用户点头）
+- [x] 推送分支 → PR #9 → 合并 main → tag v0.8.0 → Release 发布 PyPI — P0（已完成，PyPI latest = 0.8.0）
 
 ## [2026-12-10] v0.7.0 — 持仓市值/占比列组
 
