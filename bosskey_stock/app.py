@@ -472,7 +472,16 @@ def main_loop(cfg, lang_code=None):
     lang_state = lang(lang_code if lang_code is not None else cfg["display"].get("lang", "en"))
     tr = lang_state["t"]
 
-    # 先拉数据，再进备屏（避免用户看到 Loading… 后卡住）
+    # 先确认有终端可用：不是终端（重定向 / 管道 / CI 里跑）就别白跑一趟网络，
+    # 单键输入也无从谈起 —— 说清楚就退出，别甩 termios 的原始 traceback
+    try:
+        fd = sys.stdin.fileno()
+        old_tty = termios.tcgetattr(fd)
+    except (termios.error, ValueError, OSError):
+        print(tr("not_a_tty"))
+        raise SystemExit(1)
+
+    # 再拉数据，进备屏前备好（避免用户看到 Loading… 后卡住）
     initial = fetch(fetch_codes)
     offline = initial is None
     if initial is None:
@@ -482,23 +491,27 @@ def main_loop(cfg, lang_code=None):
         indices_cache = [s for s in initial if s["code"] in index_set]
     last_refresh = datetime.now().timestamp()
 
-    fd = sys.stdin.fileno()
-    old_tty = termios.tcgetattr(fd)
     try:
         _setup_tty(fd)
 
         with Live(auto_refresh=False, screen=True) as live:
             # 进入备屏后立即渲染已有数据
             ts = datetime.now().strftime("%H:%M:%S")
+            # dirty = 需要重绘。行情每 interval 秒才刷一次，键盘也只在有输入时
+            # 才有变化 —— 没变化就不重绘：备屏每次重绘都要重写整屏字节，
+            # 原来每 0.5s 一次的无谓重绘是终端流量的大头。
+            dirty = True
+            prev_after = not _in_session()
             live.update(
                 _build_view(
                     _group_filter(stocks_cache, groups, group_view), holdings, mode,
-                    not _in_session(), offline, ts, tr, show_help, colorize, group_view,
+                    prev_after, offline, ts, tr, show_help, colorize, group_view,
                     bool(group_names), indices_cache,
                     _portfolio_value(stocks_cache, holdings),
                 ),
                 refresh=True,
             )
+            dirty = False
 
             while True:
                 # ── 键盘 ──
@@ -509,9 +522,11 @@ def main_loop(cfg, lang_code=None):
                     boss_mode = not boss_mode
                     if boss_mode:
                         boss.reset()
+                    dirty = True
                 if key == "t":
                     # 默认全列，按 t 逐层收起：4 → 3 → 2 → 1 → 0 → 4 循环
                     mode = (mode - 1) % _DISPLAY_MODES
+                    dirty = True
                 if key == "g":  # 分组循环：全部 → 组1 → … → 组n → 全部
                     if group_names:
                         if group_view is None:
@@ -522,14 +537,20 @@ def main_loop(cfg, lang_code=None):
                                 group_view = group_names[idx + 1]
                             else:
                                 group_view = None
+                        dirty = True
                 if key == "l":  # 中英切换（会话内，不持久化）
                     lang_state = lang("zh" if lang_state["code"] == "en" else "en")
                     tr = lang_state["t"]
+                    dirty = True
                 if key == "h":  # 快捷键提示开关
                     show_help = not show_help
+                    dirty = True
                 if key == "c":  # 彩色/单色切换
                     colorize = not colorize
+                    dirty = True
                 force = key == "r"
+                if force:
+                    dirty = True
 
                 # ── boss 模式（跳过行情渲染） ──
                 if boss_mode:
@@ -538,12 +559,15 @@ def main_loop(cfg, lang_code=None):
 
                 # ── 行情 ──
                 now = datetime.now()
-                ts = now.strftime("%H:%M:%S")
                 after = not _in_session()
                 elapsed = now.timestamp() - last_refresh
 
+                # 状态栏的「最近刷新」是**上次取到数据的时刻**，不是当前墙上时间：
+                # 两者混同会让状态栏显示的时间比数据新最多一个刷新周期。
                 if force or (not after and elapsed >= interval):
                     result = fetch(fetch_codes)
+                    ts = now.strftime("%H:%M:%S")
+                    dirty = True
                     if result is None:
                         offline = True
                     else:
@@ -552,17 +576,23 @@ def main_loop(cfg, lang_code=None):
                         indices_cache = [s for s in result if s["code"] in index_set]
                     last_refresh = now.timestamp()
 
-                live.update(
-                    _build_view(
-                        _group_filter(stocks_cache, groups, group_view), holdings, mode,
-                        after, offline, ts, tr, show_help, colorize, group_view,
-                        bool(group_names), indices_cache,
-                        # 占比的分母取**全量组合**市值（未按分组过滤）：
-                        # 占比回答的是「占整个组合多少」，切分组时数字不该跳
-                        _portfolio_value(stocks_cache, holdings),
-                    ),
-                    refresh=True,
-                )
+                if after != prev_after:  # 开市 / 休市切换：状态栏文案要换
+                    prev_after = after
+                    dirty = True
+
+                if dirty:
+                    live.update(
+                        _build_view(
+                            _group_filter(stocks_cache, groups, group_view), holdings, mode,
+                            after, offline, ts, tr, show_help, colorize, group_view,
+                            bool(group_names), indices_cache,
+                            # 占比的分母取**全量组合**市值（未按分组过滤）：
+                            # 占比回答的是「占整个组合多少」，切分组时数字不该跳
+                            _portfolio_value(stocks_cache, holdings),
+                        ),
+                        refresh=True,
+                    )
+                    dirty = False
     except KeyboardInterrupt:
         pass
     finally:

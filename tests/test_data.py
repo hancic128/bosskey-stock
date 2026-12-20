@@ -311,13 +311,14 @@ def test_fetch_resolves_keys_and_dedupes(monkeypatch):
 
     class _Resp:
         encoding = "gbk"
+        status_code = 200
         text = ""
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, timeout=None):
         seen["url"] = url
         return _Resp()
 
-    monkeypatch.setattr(data.requests, "get", fake_get)
+    monkeypatch.setattr(data._SESSION, "get", fake_get)
     assert data.fetch(["000001", "000001", "sh:000001"]) == []
     assert seen["url"].endswith("list=sz000001,sh000001")
 
@@ -488,16 +489,113 @@ def test_fetch_fu_backfills_stored_key(monkeypatch):
 
     class _Resp:
         encoding = "gbk"
+        status_code = 200
         text = FU_LINE
 
     seen = {}
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, timeout=None):
         seen["url"] = url
         return _Resp()
 
-    monkeypatch.setattr(data.requests, "get", fake_get)
+    monkeypatch.setattr(data._SESSION, "get", fake_get)
     stocks = data.fetch(["fu:110022"])
     assert seen["url"].endswith("list=fu_110022")
     assert stocks[0]["code"] == "fu:110022"
     assert stocks[0]["price"] == 2.8377
+
+
+# ── HTTP 状态码与批量预取 ─────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _reset_preload():
+    """预取结果是模块级状态：每个用例前清空，别互相串味。"""
+    data._PRELOAD = {"keys": set(), "names": {}, "failed": False}
+
+
+class _Resp:
+    """最小 Sina 响应替身。"""
+
+    encoding = "gbk"
+    status_code = 200
+
+    def __init__(self, text=""):
+        self.text = text
+
+
+def test_fetch_non_200_is_offline(monkeypatch):
+    """HTTP 非 200（如缺 Referer 被拒 403）算网络故障，不算「查无行情」。
+
+    两者必须分开：前者 TUI 显示 [离线]，后者才提示代码不存在。
+    """
+    seen = {}
+
+    def fake_get(url, timeout=None):
+        seen["url"] = url
+        resp = _Resp("")
+        resp.status_code = 403
+        return resp
+
+    monkeypatch.setattr(data._SESSION, "get", fake_get)
+    assert data.fetch(["600519"]) is None
+
+
+def test_fetch_200_empty_body_is_no_quote(monkeypatch):
+    """200 + 空响应体 = 代码查无行情（返回空列表，不是 None）。"""
+    monkeypatch.setattr(data._SESSION, "get", lambda url, timeout=None: _Resp(""))
+    assert data.fetch(["600519"]) == []
+
+
+def test_prefetch_one_request_for_many_codes(monkeypatch):
+    """多个代码的候选一次请求拿回：probe 逐个查表，不再单独发请求。"""
+    seen = {}
+
+    def fake_get(url, timeout=None):
+        seen["url"] = url
+        text = "\n".join(
+            [
+                'var hq_str_sh600519="贵州茅台,1600.00,1590.00,1610.00,1615.00,1585.00,'
+                + ",".join([""] * 24)
+                + ',2026-12-18,15:00:00";',
+                'var hq_str_sz000001="平安银行,11.75,11.78,11.85,11.90,11.70,'
+                + ",".join([""] * 24)
+                + ',2026-12-18,15:00:00";',
+            ]
+        )
+        return _Resp(text)
+
+    monkeypatch.setattr(data._SESSION, "get", fake_get)
+    data.prefetch(["600519", "000001"])
+
+    assert seen["url"].endswith(
+        "list=sh600519,sz600519,bj600519,sh000001,sz000001,bj000001"
+    )
+    assert data.probe("600519") == [("sh", "贵州茅台")]
+    assert data.probe("000001") == [("sz", "平安银行")]
+
+
+def test_prefetch_failure_keeps_probe_offline(monkeypatch):
+    """预取时断网：probe 返回 None（离线），不误报「查无行情」。"""
+
+    def boom(url, timeout=None):
+        raise data.requests.RequestException("boom")
+
+    monkeypatch.setattr(data._SESSION, "get", boom)
+    data.prefetch(["600519"])
+    assert data.probe("600519") is None
+
+
+def test_probe_outside_prefetch_still_queries(monkeypatch):
+    """预取范围外的代码照旧单独发请求。"""
+    calls = []
+
+    def fake_get(url, timeout=None):
+        calls.append(url)
+        return _Resp("")
+
+    monkeypatch.setattr(data._SESSION, "get", fake_get)
+    data.prefetch(["600519"])
+    calls.clear()
+    assert data.probe("000001") == []
+    assert len(calls) == 1

@@ -27,6 +27,18 @@ class GroupError(ValueError):
         super().__init__(key)
 
 
+class ConfigError(ValueError):
+    """配置读不出来（文件损坏 / 不可读）：key 为 i18n 文案键。
+
+    与 GroupError 一样带 i18n key，CLI 直接打文案，不甩 traceback 给用户。
+    """
+
+    def __init__(self, key, **fmt):
+        self.key = key
+        self.fmt = fmt
+        super().__init__(key)
+
+
 def _ensure():
     """Create default config if not exists."""
     if not os.path.exists(CONFIG_PATH):
@@ -63,9 +75,33 @@ def set_colorize(value):
 
 
 def load():
+    """读取配置。
+
+    两种「读不出来」分开处理：
+      - 文件损坏（TOML 语法错）→ 抛 ConfigError。**不**静默改写用户的文件 ——
+        成本价是手敲的财务数据，宁可报错让人来处理，也不悄悄换成默认配置。
+      - 缺 [watchlist] 段（手写的配置）→ 补一个空的自选列表，让调用方照常工作。
+    """
     _ensure()
-    with open(CONFIG_PATH) as f:
-        return tomlkit.load(f)
+    try:
+        with open(CONFIG_PATH) as f:
+            cfg = tomlkit.load(f)
+    except tomlkit.exceptions.ParseError as e:
+        raise ConfigError("cli_config_corrupt", path=CONFIG_PATH, detail=str(e)) from e
+    except OSError as e:
+        raise ConfigError("cli_config_unreadable", path=CONFIG_PATH, detail=str(e)) from e
+    _ensure_watchlist(cfg)
+    return cfg
+
+
+def _ensure_watchlist(cfg):
+    """保证 [watchlist].codes 存在：缺段补空表，缺键补空列表。"""
+    watchlist = cfg.setdefault("watchlist", {})
+    if not isinstance(watchlist, dict):  # 手写成了别的类型：当没有自选处理
+        watchlist = {}
+        cfg["watchlist"] = watchlist
+    if not isinstance(watchlist.get("codes"), list):
+        watchlist["codes"] = []
 
 
 def save(cfg):
@@ -249,13 +285,15 @@ def list_codes():
 
 
 def add_position(code, shares, cost):
-    """记录/更新持仓，并把代码加入 watchlist，保证它出现在行情表中。"""
+    """记录/更新持仓，并把代码加入 watchlist，保证它出现在行情表中。
+
+    新代码追加到自选列表**末尾**，不重排既有顺序：用户在 `list -i` 里调过的
+    顺序是配置的一部分，add_position 悄悄 sort 一遍会把它抹掉。
+    """
     cfg = load()
     pos = cfg.setdefault("holdings", {})
     pos[code] = {"shares": shares, "cost": cost}
-    codes = cfg["watchlist"]["codes"]
-    if code not in codes:
-        cfg["watchlist"]["codes"] = sorted([*codes, code])
+    _extend_watchlist(cfg, [code])
     save(cfg)
 
 

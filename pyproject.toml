@@ -1,10 +1,12 @@
 [build-system]
-requires = ["setuptools>=64"]
+# setuptools>=77：PEP 639 的 SPDX license 字符串（license = "MIT"）要 77 才认，
+# 低版本会在构建时直接 ValueError。
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "bosskey-stock"
-version = "0.7.0"
+version = "0.8.0"
 description = "终端摸鱼盯盘工具 — 按一下 b 键，行情秒变 Docker 编译日志"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,8 +31,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Angryshark128/bosskey-stock"
-Repository = "https://github.com/Angryshark128/bosskey-stock"
+Homepage = "https://github.com/hancic128/bosskey-stock"
+Repository = "https://github.com/hancic128/bosskey-stock"
 
 [project.scripts]
 bosskey = "bosskey_stock.__main__:main"

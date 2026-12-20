@@ -1,5 +1,31 @@
 # STATUS
 
+## [2026-12-19] v0.8.0 — 健壮性 + 性能清理（未推送）
+
+### 现状
+- 一次「优化空间」审计后的落地：7 个确认的 bug + 4 处性能/仓库卫生问题，全部有测试守住。
+- **健壮性**：配置语法损坏 → `ConfigError`（一句话提示 + 退出码 1，不改文件）；缺 `[watchlist]` 段 → 补空列表；非终端 `bosskey run` → 一句话提示 + 退出码 1（不再抛 `termios.error`）；HTTP 非 200（Sina 403）→ 按离线处理，不再误报「查无行情」。
+- **数据安全**：`add_position` 不再 sort 自选列表（追加到末尾，保住 `list -i` 调过的顺序）；`rm` 保留持仓并提示「已脱离监控、不再计入 TUI 组合市值」。
+- **性能**：`requests.Session` 复用连接（29.7ms → 12.8ms）；`data.prefetch()` 批量预取 —— `add` 3 个代码从 3 次请求 47ms → 1 次请求 9.5ms；TUI 只在有变化时重绘（备屏每帧 ~8-17KB，休市时原来每 0.5s 空转一次）；状态栏「最近刷新」改为上次取数时刻（此前显示墙上时间，最多比数据新 3 秒）。
+- **仓库卫生**：仓库地址统一到 `hancic128/bosskey-stock`（README / pyproject / design.md 三处各错一个）；`astock` 残留（CONTRIBUTING / LICENSE / issue 模板）；`setuptools>=77`（PEP 639 license 要 77）；清 2 条死 i18n key + 新增「无死 key」测试；`--version` / `__version__`；CI lint 覆盖 `tests/`。
+- 250 个测试全绿（+17）；ruff check 通过；改动文件 ruff format 无新增漂移。
+- **未推送**（用户要求）：改动在本地分支 `feature/robustness-and-perf`。
+
+### 决策要点
+- 不改用 `ruff format --check` 卡 CI：`app.py` 的紧凑多行签名是既有写法，ruff 一律拆成一参数一行（实测 `skip-magic-trailing-comma` / `preview` 都不行）。已在 CONTRIBUTING 写明。
+- 配置损坏**不静默重置**：成本价是手敲的财务数据；报错让人处理，或手工修/删。
+- `rm` 不顺手删持仓：删持仓是 `pos rm` 的事；但必须提醒，否则用户以为持仓也没了。
+- 预取用模块级 cache + `probe()` 查表，而不是改 `probe` 签名：既有 10 个单测 patch `data.probe` 全部零改动。
+
+### 待办
+- [x] data：Session 复用 + HTTP 状态码 + prefetch 批量 — P0
+- [x] config：load 容错（缺段 / 损坏）+ add_position 保序 — P0
+- [x] app：非 TTY 提示 + 只在有变化时重绘 — P0
+- [x] CLI：`--version` + `_resolve_all` 预取 + rm 持仓提醒 — P0
+- [x] 文档：README / CHANGELOG / design.md / CONTRIBUTING / LICENSE / issue 模板 — P0
+- [x] 测试 +17，250 全绿；ruff check 通过 — P0
+- [ ] 推送分支 → PR → 合并 main → tag v0.8.0 → Release 发布 PyPI — P1（等用户点头）
+
 ## [2026-12-10] v0.7.0 — 持仓市值/占比列组
 
 ### 现状

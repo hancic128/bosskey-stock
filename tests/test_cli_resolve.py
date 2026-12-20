@@ -9,6 +9,12 @@ from bosskey_stock.i18n import lang
 TR = lang("en")["t"]
 
 
+@pytest.fixture(autouse=True)
+def no_prefetch(monkeypatch):
+    """prefetch 是真实的批量请求：CLI 单测统一置空，避免测试打网络。"""
+    monkeypatch.setattr(data, "prefetch", lambda codes: None)
+
+
 @pytest.fixture
 def watchlist(monkeypatch):
     """内存 watchlist 替掉 config 读写。"""
@@ -249,6 +255,7 @@ def _sina_line(prefix, code, name, pre_close, price, open_=None):
 
 class _SinaResp:
     encoding = "gbk"
+    status_code = 200
 
     def __init__(self, text):
         self.text = text
@@ -283,11 +290,11 @@ def test_resolve_add_bare_110022_probes_only_listed_exchanges(monkeypatch):
     想加易方达消费行业必须写 fu:110022。"""
     seen = {}
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, timeout=None):
         seen["url"] = url
         return _SinaResp(_sina_line("sz", "110022", "贴债2381", "100.000", "0.000"))
 
-    monkeypatch.setattr(cli.data.requests, "get", fake_get)
+    monkeypatch.setattr(cli.data._SESSION, "get", fake_get)
     assert cli._resolve_add("110022", TR) == "sz:110022"  # 静默按深市债券加入
     assert "fu_" not in seen["url"]
     assert seen["url"].endswith("list=sh110022,sz110022,bj110022")
@@ -303,14 +310,14 @@ def test_resolve_add_bare_000001_still_two_candidates(monkeypatch, capsys):
         ]
     )
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, timeout=None):
         seen["url"] = url
         return _SinaResp(text)
 
     def no_prompt(prompt=""):
         raise AssertionError("双命中不应询问")
 
-    monkeypatch.setattr(cli.data.requests, "get", fake_get)
+    monkeypatch.setattr(cli.data._SESSION, "get", fake_get)
     monkeypatch.setattr("builtins.input", no_prompt)
     assert cli._resolve_add("000001", TR) == "000001"
     out = capsys.readouterr().out
@@ -359,3 +366,71 @@ def test_print_positions_otc_and_listed(capsys):
     assert "cost 2.8377" in out
     assert "100sh" in out
     assert "cost 1600" in out
+
+
+# ── rm 的持仓提醒 / --version ──────────────────────────────
+
+
+@pytest.fixture
+def real_cfg(tmp_path, monkeypatch):
+    """把 config 读写指向临时文件（别写到用户真实的 ~/.bosskey.toml 上）。"""
+    path = str(tmp_path / ".bosskey.toml")
+    monkeypatch.setattr(cli.config, "CONFIG_PATH", path)
+    monkeypatch.setattr(cli.config, "BACKUP_PATH", path + ".bak")
+    with open(path, "w") as f:
+        f.write(
+            '[display]\nrefresh_interval = 3\nlang = "en"\ncolorize = false\n\n'
+            "[watchlist]\ncodes = []\n\n[holdings]\n"
+        )
+    return path
+
+
+def test_rm_keeps_position_and_warns(real_cfg, monkeypatch, capsys):
+    """rm 只动自选列表：持仓留着，但要提示它不再计入 TUI 的组合市值。
+
+    删持仓是 `pos rm` 的事；静默留着会让用户以为持仓也没了。
+    """
+    cli.config.add_codes("600519")
+    cli.config.add_position("600519", 100, 1500.0)
+    monkeypatch.setattr(cli.sys, "argv", ["bosskey", "rm", "600519"])
+    cli.main()
+    out = capsys.readouterr().out
+    assert "Removed" in out
+    assert "Position kept" in out
+    assert "600519" in out
+    assert cli.config.list_codes() == []
+    assert "600519" in cli.config.list_positions()  # 持仓没被顺手删掉
+
+
+def test_rm_without_position_does_not_warn(real_cfg, monkeypatch, capsys):
+    """没有持仓的代码移除时不啰嗦。"""
+    cli.config.add_codes("600519")
+    monkeypatch.setattr(cli.sys, "argv", ["bosskey", "rm", "600519"])
+    cli.main()
+    assert "Position kept" not in capsys.readouterr().out
+
+
+def test_version_flag(monkeypatch, capsys):
+    """--version 打印版本号并以 0 退出（不需要读配置）。"""
+    monkeypatch.setattr(cli.sys, "argv", ["bosskey", "--version"])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("bosskey ")
+    assert cli.__version__ in out
+
+
+def test_corrupt_config_gives_clean_error(tmp_path, monkeypatch, capsys):
+    """配置损坏：给一句话提示并以非零码退出，不甩 traceback。"""
+    path = str(tmp_path / ".bosskey.toml")
+    monkeypatch.setattr(cli.config, "CONFIG_PATH", path)
+    with open(path, "w") as f:
+        f.write("[watchlist\ncodes = broken\n")
+    monkeypatch.setattr(cli.sys, "argv", ["bosskey", "list"])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code == 1
+    out = capsys.readouterr().out
+    assert "corrupt" in out
+    assert "Traceback" not in out

@@ -491,3 +491,46 @@ def test_fmt_price_and_shares_helpers():
     assert _fmt_shares(100.0) == "100"
     assert _fmt_shares(352.4) == "352.4"
     assert _fmt_shares(1234567.5) == "1,234,567.5"
+
+
+# ── 重绘策略 / 非终端 ─────────────────────────────────────
+
+
+def test_main_loop_skips_repaint_when_nothing_changed(monkeypatch):
+    """没新数据、没按键就不重绘：备屏每帧都要重写整屏字节。
+
+    原来每 0.5s 无条件重绘一次，休市时画面根本不变，纯属白烧终端带宽。
+    """
+    calls = _run_main_loop(monkeypatch, {"refresh_interval": 3, "lang": "en"}, keys=("x", "y", "z"))
+    assert len(calls) == 1  # 只有进备屏时那一次
+
+
+def test_main_loop_repaints_on_force_refresh(monkeypatch):
+    """按 r 强制刷新：取到新数据后重绘一次。"""
+    calls = _run_main_loop(monkeypatch, {"refresh_interval": 3, "lang": "en"}, keys=("r", "q"))
+    assert len(calls) == 2  # 首次 + r 之后
+
+
+def test_main_loop_not_a_tty(monkeypatch, capsys):
+    """不是终端时给一句话提示，不甩 termios 的 traceback。"""
+    import termios
+
+    import pytest
+
+    import bosskey_stock.app as app
+
+    def boom(fd):
+        raise termios.error(25, "Operation not supported by device")
+
+    monkeypatch.setattr(app, "fetch", lambda codes: [])
+    monkeypatch.setattr(app.sys, "stdin", _FakeStdin())
+    monkeypatch.setattr(termios, "tcgetattr", boom)
+    cfg = {
+        "watchlist": {"codes": ["000001"], "groups": {}},
+        "holdings": {},
+        "display": {"refresh_interval": 3, "lang": "en"},
+    }
+    with pytest.raises(SystemExit) as e:
+        app.main_loop(cfg)
+    assert e.value.code == 1
+    assert "Not a terminal" in capsys.readouterr().out
